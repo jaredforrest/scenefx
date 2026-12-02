@@ -46,6 +46,10 @@ uniform float clip_radius_bottom_right;
 #endif
 
 uniform bool discard_transparent;
+uniform bool has_alpha_mask;
+uniform sampler2D alpha_mask;
+uniform mat3 mask_proj;
+uniform vec4 mask_box;
 
 vec4 sample_texture() {
 #if SOURCE == SOURCE_TEXTURE_RGBA || SOURCE == SOURCE_TEXTURE_EXTERNAL
@@ -88,6 +92,15 @@ void main() {
 	gl_FragColor = sample_texture() * alpha;
 #endif
 
+	if (has_alpha_mask) {
+		vec2 point = gl_FragCoord.xy;
+		vec2 local = (point - mask_box.xy) / mask_box.zw;
+		if (any(lessThan(local, vec2(0.0))) || any(greaterThan(local, vec2(1.0)))) {
+			discard;
+		}
+		vec2 uv = (vec3(local, 1.0) * mask_proj).xy;
+		gl_FragColor *= texture2D(alpha_mask, uv).a;
+	}
 	if (discard_transparent && gl_FragColor.a == 0.0) {
 		discard;
 	}

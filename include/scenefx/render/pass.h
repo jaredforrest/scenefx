@@ -46,6 +46,7 @@ struct fx_render_texture_options {
 	const struct wlr_box *clip_box; // Used to clip csd. Ignored if NULL
 	struct fx_corner_fradii corners;
 	bool discard_transparent;
+	const struct wlr_render_texture_options *alpha_mask;
 	struct clipped_fregion clipped_region;
 };
 

@@ -265,6 +265,10 @@ bool link_tex_program(struct tex_shader *shader, enum fx_tex_shader_source sourc
 	shader->tex_proj = glGetUniformLocation(prog, "tex_proj");
 
 	shader->discard_transparent = glGetUniformLocation(prog, "discard_transparent");
+	shader->has_alpha_mask = glGetUniformLocation(prog, "has_alpha_mask");
+	shader->alpha_mask = glGetUniformLocation(prog, "alpha_mask");
+	shader->mask_proj = glGetUniformLocation(prog, "mask_proj");
+	shader->mask_box = glGetUniformLocation(prog, "mask_box");
 
 	if (!effects) {
 		return true;

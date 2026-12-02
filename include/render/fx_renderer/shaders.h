@@ -116,6 +116,7 @@ struct tex_shader {
 	GLint pos_attrib;
 
 	GLint discard_transparent;
+	GLint has_alpha_mask, alpha_mask, mask_proj, mask_box;
 
 	// Only used for the effects shader
 	struct {

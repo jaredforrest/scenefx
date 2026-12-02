@@ -441,7 +441,7 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass *pass,
 		}
 	}
 
-	bool has_alpha = texture->has_alpha || alpha < 1.0 || use_effects;
+	bool has_alpha = texture->has_alpha || alpha < 1.0 || use_effects || fx_options->alpha_mask;
 	TRACY_ZONE_TEXT_f("Has Alpha: %d", has_alpha);
 	setup_blending(!has_alpha ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
 
@@ -475,7 +475,28 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass *pass,
 	glUniform1i(shader->tex, 0);
 	glUniform1f(shader->alpha, alpha);
 
-	glUniform1f(shader->discard_transparent, fx_options->discard_transparent);
+	glUniform1i(shader->discard_transparent, fx_options->discard_transparent);
+	glUniform1i(shader->has_alpha_mask, fx_options->alpha_mask != NULL);
+	glUniform1i(shader->alpha_mask, 1);
+	if (fx_options->alpha_mask) {
+		const struct wlr_render_texture_options *mask = fx_options->alpha_mask;
+		struct fx_texture *mask_texture = fx_get_texture(mask->texture);
+		struct wlr_fbox mask_src;
+		struct wlr_box mask_dst;
+		wlr_render_texture_options_get_src_box(mask, &mask_src);
+		wlr_render_texture_options_get_dst_box(mask, &mask_dst);
+		mask_src.x /= mask->texture->width;
+		mask_src.y /= mask->texture->height;
+		mask_src.width /= mask->texture->width;
+		mask_src.height /= mask->texture->height;
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, mask_texture->tex);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+		set_tex_matrix(shader->mask_proj, mask->transform, &mask_src);
+		glUniform4f(shader->mask_box, mask_dst.x, mask_dst.y, mask_dst.width, mask_dst.height);
+		glActiveTexture(GL_TEXTURE0);
+	}
 
 	if (use_effects) {
 		struct fx_corner_fradii corners = fx_options->corners;
@@ -496,6 +517,11 @@ void fx_render_pass_add_texture(struct fx_gles_render_pass *pass,
 	pixman_region32_fini(&clip_region);
 
 	glBindTexture(texture->target, 0);
+	if (fx_options->alpha_mask) {
+		glActiveTexture(GL_TEXTURE1);
+		glBindTexture(GL_TEXTURE_2D, 0);
+		glActiveTexture(GL_TEXTURE0);
+	}
 
 	pop_fx_debug(renderer);
 	TRACY_BOTH_ZONES_END;
@@ -1135,8 +1161,13 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass *pass,
 		fx_texture_from_buffer(&renderer->wlr_renderer, buffer->buffer);
 	struct fx_texture *blur_texture = fx_get_texture(wlr_texture);
 
-	// Get a stencil of the window ignoring transparent regions
-	if (fx_options->ignore_transparent && fx_options->tex_options.base.texture) {
+	// Preserve fractional coverage at client-drawn rounded edges. A binary
+	// stencil replaces even nearly transparent edge pixels with full blur.
+	struct wlr_render_texture_options mask_options = tex_options->base;
+	bool smooth_mask = fx_options->ignore_transparent && mask_options.texture
+		&& fx_get_texture(mask_options.texture)->target == GL_TEXTURE_2D;
+	// External textures retain the existing stencil path.
+	if (!smooth_mask && fx_options->ignore_transparent && mask_options.texture) {
 		stencil_mask_init();
 
 		struct fx_render_texture_options tex_options = fx_options->tex_options;
@@ -1164,12 +1195,17 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass *pass,
 	// since we're capturing from the fbo, transform will always be normal
 	tex_options->base.transform = WL_OUTPUT_TRANSFORM_NORMAL;
 	tex_options->clipped_region = fx_options->clipped_region;
+	tex_options->alpha_mask = smooth_mask ? &mask_options : NULL;
+	if (smooth_mask) {
+		tex_options->base.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
+	}
 	fx_render_pass_add_texture(pass, tex_options);
+	tex_options->alpha_mask = NULL;
 
 	wlr_texture_destroy(&blur_texture->wlr_texture);
 
 	// Finish stenciling
-	if (fx_options->ignore_transparent && fx_options->tex_options.base.texture) {
+	if (!smooth_mask && fx_options->ignore_transparent && fx_options->tex_options.base.texture) {
 		stencil_mask_fini();
 	}
 
